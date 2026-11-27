@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PDF Manager</title>
+  </head>
+  <body>
+    <header id="toolbar">
+      <button id="btn-open" class="icon" title="Открыть (Ctrl+O)">
+        <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      </button>
+      <span id="doc-name" class="doc-name"></span>
+
+      <div class="group needs-doc">
+        <button id="btn-prev" class="icon" title="Предыдущая страница">
+          <svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg>
+        </button>
+        <input id="page-input" type="text" inputmode="numeric" autocomplete="off" aria-label="Номер страницы" />
+        <span id="page-count" class="muted">/ 0</span>
+        <button id="btn-next" class="icon" title="Следующая страница">
+          <svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg>
+        </button>
+      </div>
+
+      <div class="group needs-doc">
+        <button id="btn-zoom-out" class="icon" title="Уменьшить (Ctrl −)">
+          <svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg>
+        </button>
+        <select id="zoom-select" aria-label="Масштаб">
+          <option value="page-width">По ширине</option>
+          <option value="page-fit">Страница целиком</option>
+          <option value="auto">Авто</option>
+          <option value="0.5">50%</option>
+          <option value="0.75">75%</option>
+          <option value="1">100%</option>
+          <option value="1.25">125%</option>
+          <option value="1.5">150%</option>
+          <option value="2">200%</option>
+          <option value="3">300%</option>
+          <option value="custom" id="zoom-custom" hidden></option>
+        </select>
+        <button id="btn-zoom-in" class="icon" title="Увеличить (Ctrl +)">
+          <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
+        </button>
+      </div>
+
+      <div class="group needs-doc">
+        <button id="btn-rotate" class="icon" title="Повернуть (Ctrl+R)">
+          <svg viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7M20 4v7h-7"/></svg>
+        </button>
+        <button id="btn-search" class="icon" title="Поиск (Ctrl+F)">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <div id="findbar" hidden>
+      <input id="find-input" type="search" placeholder="Найти в документе" autocomplete="off" />
+      <button id="find-prev" class="icon" title="Предыдущее (Shift+Enter)">
+        <svg viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>
+      </button>
+      <button id="find-next" class="icon" title="Следующее (Enter)">
+        <svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <span id="find-status" class="muted"></span>
+      <button id="find-close" class="icon" title="Закрыть (Esc)">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+
+    <div id="viewerContainer" tabindex="0">
+      <div id="viewer" class="pdfViewer"></div>
+    </div>
+
+    <section id="empty">
+      <div class="empty-card">
+        <svg viewBox="0 0 24 24" class="empty-icon"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>
+        <p>Перетащи PDF сюда</p>
+        <button id="btn-open-empty" class="primary">Открыть файл…</button>
+        <p class="muted small">Ctrl+O — открыть · Ctrl+F — поиск</p>
+      </div>
+    </section>
+
+    <div id="loading" hidden><div class="spinner"></div></div>
+    <div id="toast" hidden></div>
+
+    <dialog id="password-dialog">
+      <form method="dialog">
+        <p id="password-label">Документ защищён паролем</p>
+        <input id="password-input" type="password" autocomplete="off" />
+        <div class="dialog-actions">
+          <button value="cancel" formnovalidate>Отмена</button>
+          <button value="ok" class="primary">Открыть</button>
+        </div>
+      </form>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
