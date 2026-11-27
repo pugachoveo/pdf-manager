@@ -545,3 +545,24 @@ export function takeDroppedFiles(paths: string[]): boolean {
   dropHandler(paths);
   return true;
 }
+
+// ---------------------------------------------------------------- shared with signatures.ts
+
+/** The tool dialog, for other modules that need the same options → progress → result flow. */
+export const toolDialog = {
+  h,
+  show: showDialog,
+  close: closeDialog,
+  error: showError,
+  setRunEnabled,
+  setSecondary(label: string | null, fn: (() => void) | null = null) {
+    secondaryBtn.hidden = !label;
+    secondaryBtn.textContent = label ?? "";
+    onSecondary = fn;
+  },
+  execute,
+  sizeSummary,
+  radio,
+  checkedValue,
+  stem,
+};

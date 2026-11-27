@@ -1,5 +1,6 @@
 mod ops;
 mod render;
+mod signatures;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -151,6 +152,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(NativeDocs::default())
         .manage(ops::Jobs::default())
+        .manage(signatures::Library::default())
         .manage::<LaunchState>(Mutex::new(LaunchFile {
             pending: file_from_args(),
             frontend_ready: false,
@@ -169,7 +171,14 @@ pub fn run() {
             ops::op_compress,
             ops::op_rasterize,
             ops::op_cancel,
-            ops::page_sizes
+            ops::page_sizes,
+            signatures::sig_list,
+            signatures::sig_image,
+            signatures::sig_preview,
+            signatures::sig_import,
+            signatures::sig_update,
+            signatures::sig_delete,
+            signatures::op_place
         ])
         .build(tauri::generate_context!())
         .expect("error while building PDF Manager");

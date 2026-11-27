@@ -11,6 +11,7 @@
         <div class="tabs" role="tablist">
           <button class="tab" role="tab" data-tab="home" title="Двойной щелчок — свернуть или развернуть ленту">Главная</button>
           <button class="tab" role="tab" data-tab="tools" title="Двойной щелчок — свернуть или развернуть ленту">Инструменты</button>
+          <button class="tab" role="tab" data-tab="sign" title="Двойной щелчок — свернуть или развернуть ленту">Подписи</button>
         </div>
         <span id="doc-name" class="doc-name"></span>
 
@@ -124,6 +125,42 @@
               </button>
             </div>
             <div class="rlabel">Печать</div>
+          </div>
+        </section>
+        <section class="panel" data-panel="sign">
+          <div class="rgroup">
+            <div class="rbuttons">
+              <button id="btn-sig-library" class="big" title="Посмотреть, переименовать и удалить подписи и печати">
+                <svg viewBox="0 0 24 24"><path d="M4 5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M8 15c1.5-3 2.5-3 3 0s1.5 3 3 0 2-2 2-2"/></svg>
+                <span>Библиотека</span>
+              </button>
+              <button id="btn-sig-add" class="big" title="Добавить скан или фото подписи или печати">
+                <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/></svg>
+                <span>Добавить</span>
+              </button>
+            </div>
+            <div class="rlabel">Библиотека</div>
+          </div>
+          <div class="rgroup">
+            <div class="rbuttons" id="sig-gallery"></div>
+            <div class="rlabel">Нажми и щёлкни по странице</div>
+          </div>
+          <div class="rgroup needs-doc">
+            <div class="rbuttons">
+              <button id="btn-sig-all-pages" class="big" title="Поставить выбранную подпись на все страницы в то же место" disabled>
+                <svg viewBox="0 0 24 24"><rect x="4" y="6" width="10" height="14" rx="1.5"/><path d="M8 6V4h10a2 2 0 0 1 2 2v12h-2"/></svg>
+                <span>На все страницы</span>
+              </button>
+              <button id="btn-sig-clear" class="big" title="Убрать все поставленные подписи" disabled>
+                <svg viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
+                <span>Убрать все</span>
+              </button>
+              <button id="btn-sig-save" class="big" title="Сохранить документ с подписями в новый файл" disabled>
+                <svg viewBox="0 0 24 24"><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"/><path d="M8 3v5h7V3M7 21v-7h10v7"/></svg>
+                <span>Сохранить</span>
+              </button>
+            </div>
+            <div class="rlabel">Документ</div>
           </div>
         </section>
       </div>

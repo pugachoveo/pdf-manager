@@ -14,6 +14,7 @@ import * as native from "./native";
 import { attachNativeRenderer, type NativeDoc } from "./native-render";
 import "./ribbon";
 import { initTools, takeDroppedFiles } from "./tools";
+import { initSignatures, resetPlacements } from "./signatures";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -142,6 +143,7 @@ async function openSource(source: Source, name: string, key: string, filePath?: 
     currentPath = key;
     currentFile = filePath ? { path: filePath, password } : null;
 
+    if (resetPlacements() > 0) showToast("Поставленные подписи сброшены: открыт другой документ");
     viewer.setDocument(doc);
     linkService.setDocument(doc, null);
     prev?.loadingTask.destroy();
@@ -405,10 +407,9 @@ native.onFileDrop(
 );
 native.onOpenFileRequest(openPath);
 
-initTools({
-  current: () => (currentFile && pdfDoc ? { ...currentFile, pages: pdfDoc.numPages } : null),
-  openPath,
-});
+const currentDoc = () => (currentFile && pdfDoc ? { ...currentFile, pages: pdfDoc.numPages } : null);
+initTools({ current: currentDoc, openPath });
+initSignatures({ viewer, eventBus, current: currentDoc, openPath, toast: showToast });
 
 // ---------------------------------------------------------------- small UI helpers
 

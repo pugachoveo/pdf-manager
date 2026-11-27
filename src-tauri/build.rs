@@ -19,6 +19,7 @@ fn build_pdf_ops() {
         .file("native/rasterize.c")
         .file("native/encoder.c")
         .file("native/images.c")
+        .file("native/sign.c")
         .include(&include)
         .include(root.join("thirdparty").join("libjpeg"))
         .include(root.join("scripts").join("libjpeg"))

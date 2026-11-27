@@ -49,6 +49,18 @@ extern "C" {
         err: *mut c_char,
         errlen: usize,
     ) -> c_int;
+    fn pm_place(
+        input: *const c_char,
+        output: *const c_char,
+        password: *const c_char,
+        items: *const CPlacement,
+        count: c_int,
+        as_annot: c_int,
+        progress: ProgressFn,
+        opaque: *mut c_void,
+        err: *mut c_char,
+        errlen: usize,
+    ) -> c_int;
     fn pm_rasterize(
         input: *const c_char,
         output: *const c_char,
@@ -61,6 +73,25 @@ extern "C" {
         err: *mut c_char,
         errlen: usize,
     ) -> c_int;
+}
+
+#[repr(C)]
+struct CPlacement {
+    page: c_int,
+    image_path: *const c_char,
+    a: f32,
+    b: f32,
+    c: f32,
+    d: f32,
+    e: f32,
+    f: f32,
+}
+
+/// A stamp to put on a page (see signatures.rs).
+pub struct PlaceItem {
+    pub page: i32,
+    pub image_path: String,
+    pub matrix: [f32; 6],
 }
 
 const PM_OK: c_int = 0;
@@ -374,4 +405,54 @@ pub async fn page_sizes(path: String) -> Result<Vec<(f32, f32)>, String> {
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Puts library images onto pages and saves to `output` (called from signatures.rs).
+#[allow(clippy::too_many_arguments)]
+pub async fn place(
+    app: AppHandle,
+    jobs: &Jobs,
+    job: u32,
+    input: String,
+    output: String,
+    password: Option<String>,
+    items: Vec<PlaceItem>,
+    as_annot: bool,
+) -> Result<OpResult, String> {
+    let input_c = cstr(&input)?;
+    let pw = opt_cstr(&password)?;
+    let paths: Vec<CString> = items.iter().map(|i| cstr(&i.image_path)).collect::<Result<_, _>>()?;
+    let pages: Vec<(i32, [f32; 6])> = items.iter().map(|i| (i.page, i.matrix)).collect();
+    run_job(app, jobs, job, vec![input], vec![output], move |tmp, opaque, err| {
+        let c_items: Vec<CPlacement> = pages
+            .iter()
+            .zip(&paths)
+            .map(|((page, m), path)| CPlacement {
+                page: *page,
+                image_path: path.as_ptr(),
+                a: m[0],
+                b: m[1],
+                c: m[2],
+                d: m[3],
+                e: m[4],
+                f: m[5],
+            })
+            .collect();
+        // SAFETY: all pointers (paths, items, temp output) outlive the call.
+        unsafe {
+            pm_place(
+                input_c.as_ptr(),
+                tmp[0].as_ptr(),
+                ptr_or_null(&pw),
+                c_items.as_ptr(),
+                c_items.len() as c_int,
+                as_annot as c_int,
+                on_progress,
+                opaque,
+                err.as_mut_ptr(),
+                err.len(),
+            )
+        }
+    })
+    .await
 }

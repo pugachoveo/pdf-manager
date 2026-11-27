@@ -128,6 +128,18 @@ export async function pickPdfs(): Promise<string[]> {
   return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
 }
 
+export async function pickImage(): Promise<string | null> {
+  if (!isTauri) return null;
+  const testOpen = (window as unknown as TestHooks).__PM_TEST_OPEN;
+  if (testOpen) return testOpen[0] ?? null;
+  const r = await open({
+    multiple: false,
+    directory: false,
+    filters: [{ name: "Картинки", extensions: ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff", "PNG", "JPG", "JPEG"] }],
+  });
+  return typeof r === "string" ? r : null;
+}
+
 export async function pickFolder(defaultPath?: string): Promise<string | null> {
   if (!isTauri) return null;
   if (testDir()) return testDir()!;
