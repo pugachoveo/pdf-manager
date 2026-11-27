@@ -1,3 +1,4 @@
+mod ops;
 mod render;
 
 use std::collections::HashMap;
@@ -149,6 +150,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(NativeDocs::default())
+        .manage(ops::Jobs::default())
         .manage::<LaunchState>(Mutex::new(LaunchFile {
             pending: file_from_args(),
             frontend_ready: false,
@@ -161,7 +163,13 @@ pub fn run() {
             trace,
             native_open,
             native_close,
-            native_render
+            native_render,
+            ops::op_merge,
+            ops::op_split,
+            ops::op_compress,
+            ops::op_rasterize,
+            ops::op_cancel,
+            ops::page_sizes
         ])
         .build(tauri::generate_context!())
         .expect("error while building PDF Manager");

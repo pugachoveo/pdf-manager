@@ -5,8 +5,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import { open } from "@tauri-apps/plugin-dialog";
-import { openUrl as tauriOpenUrl } from "@tauri-apps/plugin-opener";
+import { open, save } from "@tauri-apps/plugin-dialog";
+import { openUrl as tauriOpenUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 
 export const isTauri = "__TAURI_INTERNALS__" in window;
 
@@ -74,7 +74,8 @@ export function openUrl(url: string) {
 
 const isPdf = (p: string) => /\.pdf$/i.test(p);
 
-export function onFileDrop(onDrop: (file: string | InMemoryFile) => void, onHover: (over: boolean) => void) {
+/** Calls `onDrop` with every PDF dropped on the window (paths, or files in browser mode). */
+export function onFileDrop(onDrop: (files: (string | InMemoryFile)[]) => void, onHover: (over: boolean) => void) {
   if (isTauri) {
     getCurrentWebview().onDragDropEvent((e) => {
       const p = e.payload;
@@ -82,8 +83,8 @@ export function onFileDrop(onDrop: (file: string | InMemoryFile) => void, onHove
       else if (p.type === "leave") onHover(false);
       else if (p.type === "drop") {
         onHover(false);
-        const pdf = p.paths.find(isPdf);
-        if (pdf) onDrop(pdf);
+        const pdfs = p.paths.filter(isPdf);
+        if (pdfs.length) onDrop(pdfs);
       }
     });
     return;
@@ -98,12 +99,90 @@ export function onFileDrop(onDrop: (file: string | InMemoryFile) => void, onHove
   window.addEventListener("drop", async (e) => {
     e.preventDefault();
     onHover(false);
-    const f = [...(e.dataTransfer?.files ?? [])].find((f) => isPdf(f.name));
-    if (f) onDrop({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) });
+    const files = [...(e.dataTransfer?.files ?? [])].filter((f) => isPdf(f.name));
+    const loaded = await Promise.all(files.map(async (f) => ({ name: f.name, data: new Uint8Array(await f.arrayBuffer()) })));
+    if (loaded.length) onDrop(loaded);
   });
 }
 
 /** macOS: a PDF opened from Finder while the app is already running. */
 export function onOpenFileRequest(handler: (path: string) => void) {
   if (isTauri) listen<string>("open-file", (e) => handler(e.payload));
+}
+
+// ---------------------------------------------------------------- file tools
+
+/**
+ * Automated UI tests set these through DevTools so the file dialogs answer without
+ * opening system windows: `__PM_TEST_DIR` (save/folder target) and `__PM_TEST_OPEN`
+ * (files "picked" in the open dialog). Never set in normal use.
+ */
+type TestHooks = { __PM_TEST_DIR?: string; __PM_TEST_OPEN?: string[] };
+const testDir = (): string | undefined => (window as unknown as TestHooks).__PM_TEST_DIR;
+
+export async function pickPdfs(): Promise<string[]> {
+  if (!isTauri) return [];
+  const testOpen = (window as unknown as TestHooks).__PM_TEST_OPEN;
+  if (testOpen) return testOpen;
+  const r = await open({ multiple: true, directory: false, filters: [{ name: "PDF", extensions: ["pdf", "PDF"] }] });
+  return Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
+}
+
+export async function pickFolder(defaultPath?: string): Promise<string | null> {
+  if (!isTauri) return null;
+  if (testDir()) return testDir()!;
+  const r = await open({ directory: true, multiple: false, defaultPath });
+  return typeof r === "string" ? r : null;
+}
+
+export async function pickSavePath(defaultPath: string): Promise<string | null> {
+  if (!isTauri) return null;
+  if (testDir()) return joinPath(testDir()!, basename(defaultPath));
+  const r = await save({ defaultPath, filters: [{ name: "PDF", extensions: ["pdf"] }] });
+  if (!r) return null;
+  return /\.pdf$/i.test(r) ? r : r + ".pdf";
+}
+
+export function revealInFolder(path: string) {
+  if (isTauri) revealItemInDir(path);
+}
+
+export interface OpResult {
+  outputs: string[];
+  bytes_in: number;
+  bytes_out: number;
+}
+
+let nextJob = 1;
+
+/** A running file operation: its result, live progress and a way to stop it. */
+export function runOperation(
+  command: string,
+  args: Record<string, unknown>,
+  onProgress: (done: number, total: number) => void,
+): { result: Promise<OpResult>; cancel: () => void } {
+  const job = nextJob++;
+  const unlisten = listen<{ job: number; done: number; total: number }>("op-progress", (e) => {
+    if (e.payload.job === job) onProgress(e.payload.done, e.payload.total);
+  });
+  const result = invoke<OpResult>(command, { ...args, job }).finally(() => unlisten.then((u) => u()));
+  return { result, cancel: () => void invoke("op_cancel", { job }) };
+}
+
+export async function pageSizes(path: string): Promise<[number, number][]> {
+  return invoke("page_sizes", { path });
+}
+
+export function dirname(path: string): string {
+  const i = Math.max(path.lastIndexOf("\\"), path.lastIndexOf("/"));
+  return i > 0 ? path.slice(0, i) : path;
+}
+
+export function basename(path: string): string {
+  return path.split(/[\\/]/).pop() || path;
+}
+
+export function joinPath(dir: string, name: string): string {
+  const sep = dir.includes("\\") ? "\\" : "/";
+  return dir.endsWith(sep) ? dir + name : dir + sep + name;
 }

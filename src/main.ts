@@ -12,6 +12,8 @@ import "pdfjs-dist/web/pdf_viewer.css";
 import "./style.css";
 import * as native from "./native";
 import { attachNativeRenderer, type NativeDoc } from "./native-render";
+import "./ribbon";
+import { initTools, takeDroppedFiles } from "./tools";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -50,6 +52,8 @@ linkService.setViewer(viewer);
 
 let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
 let nativeDoc: NativeDoc | null = null;
+/** Path on disk and password of the open document (null path for in-memory files). */
+let currentFile: { path: string; password: string | null } | null = null;
 let currentPath: string | null = null;
 let loadSeq = 0;
 
@@ -136,6 +140,7 @@ async function openSource(source: Source, name: string, key: string, filePath?: 
     nativeDoc = nativeNext;
     pdfDoc = doc;
     currentPath = key;
+    currentFile = filePath ? { path: filePath, password } : null;
 
     viewer.setDocument(doc);
     linkService.setDocument(doc, null);
@@ -258,6 +263,8 @@ $("btn-next").addEventListener("click", () => viewer.nextPage());
 $("btn-zoom-in").addEventListener("click", () => viewer.increaseScale());
 $("btn-zoom-out").addEventListener("click", () => viewer.decreaseScale());
 $("btn-rotate").addEventListener("click", rotate);
+$("btn-fit-width").addEventListener("click", () => (viewer.currentScaleValue = "page-width"));
+$("btn-fit-page").addEventListener("click", () => (viewer.currentScaleValue = "page-fit"));
 $("btn-search").addEventListener("click", () => (findbar.hidden ? openFind() : closeFind()));
 
 function rotate() {
@@ -386,14 +393,22 @@ window.addEventListener("keydown", (e) => {
 // ---------------------------------------------------------------- drag & drop, file events
 
 native.onFileDrop(
-  (path) => {
+  (files) => {
     document.body.classList.remove("drag-over");
-    if (typeof path === "string") openPath(path);
-    else openSource({ data: path.data }, path.name, path.name);
+    const paths = files.filter((f): f is string => typeof f === "string");
+    if (paths.length && takeDroppedFiles(paths)) return;
+    const first = files[0];
+    if (typeof first === "string") openPath(first);
+    else openSource({ data: first.data }, first.name, first.name);
   },
   (over) => document.body.classList.toggle("drag-over", over),
 );
 native.onOpenFileRequest(openPath);
+
+initTools({
+  current: () => (currentFile && pdfDoc ? { ...currentFile, pages: pdfDoc.numPages } : null),
+  openPath,
+});
 
 // ---------------------------------------------------------------- small UI helpers
 
