@@ -1,6 +1,6 @@
 [package]
 name = "pdf-manager"
-version = "0.1.0"
+version = "0.2.0"
 description = "Fast PDF viewer"
 edition = "2021"
 
@@ -16,6 +16,9 @@ tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-window-state = "2"
+serde = { version = "1", features = ["derive"] }
+# MuPDF (AGPL-3.0): fast native page rendering. Only the PDF engine and fonts are built.
+mupdf = { version = "0.8", default-features = false, features = ["base14-fonts", "system-fonts"] }
 
 [profile.release]
 codegen-units = 1

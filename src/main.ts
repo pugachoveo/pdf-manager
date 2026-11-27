@@ -11,6 +11,7 @@ import {
 import "pdfjs-dist/web/pdf_viewer.css";
 import "./style.css";
 import * as native from "./native";
+import { attachNativeRenderer, type NativeDoc } from "./native-render";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -41,11 +42,14 @@ const viewer = new PDFViewer({
   // Render a sharp "detail" layer only for the visible part of a zoomed-in page
   // instead of one gigantic canvas: zooming stays fast at 400%+.
   enableDetailCanvas: true,
-  maxCanvasPixels: 2 ** 25,
+  // Every pixel of a page travels from the native renderer as raw RGBA, so keep the
+  // full-page canvas moderate (~8 Mpx); sharper zoom comes from the detail layer.
+  maxCanvasPixels: 2 ** 23,
 });
 linkService.setViewer(viewer);
 
 let pdfDoc: pdfjsLib.PDFDocumentProxy | null = null;
+let nativeDoc: NativeDoc | null = null;
 let currentPath: string | null = null;
 let loadSeq = 0;
 
@@ -85,7 +89,7 @@ async function openPath(path: string) {
       source = { range: new FileRangeTransport(path, size, head), rangeChunkSize: RANGE_CHUNK };
     }
     native.trace(`read done (${(size / 1e6).toFixed(1)} MB${size > WHOLE_FILE_LIMIT ? ", streamed" : ""})`);
-    await openSource(source, name, path);
+    await openSource(source, name, path, path);
   } catch (err) {
     showToast(`Не удалось открыть «${name}»: ${errorText(err)}`, true);
   }
@@ -93,8 +97,10 @@ async function openPath(path: string) {
 
 type Source = { data: Uint8Array } | { range: pdfjsLib.PDFDataRangeTransport; rangeChunkSize: number };
 
-async function openSource(source: Source, name: string, key: string) {
+/** `filePath` is set when the PDF is a file on disk: then pages are painted natively. */
+async function openSource(source: Source, name: string, key: string, filePath?: string) {
   const seq = ++loadSeq;
+  let password: string | null = null;
   loading.hidden = false;
 
   const task = pdfjsLib.getDocument({
@@ -108,7 +114,7 @@ async function openSource(source: Source, name: string, key: string) {
   task.onPassword = async (update: (pw: string) => void, reason: number) => {
     const pw = await askPassword(reason === pdfjsLib.PasswordResponses.INCORRECT_PASSWORD);
     if (pw === null) task.destroy();
-    else update(pw);
+    else update((password = pw));
   };
 
   try {
@@ -118,7 +124,16 @@ async function openSource(source: Source, name: string, key: string) {
       doc.loadingTask.destroy();
       return;
     }
+    const nativeNext = filePath ? await attachNativeRenderer(doc, filePath, password) : null;
+    native.trace(nativeNext ? "native renderer attached" : "rendering with pdf.js");
+    if (seq !== loadSeq) {
+      nativeNext?.close();
+      doc.loadingTask.destroy();
+      return;
+    }
     const prev = pdfDoc;
+    nativeDoc?.close();
+    nativeDoc = nativeNext;
     pdfDoc = doc;
     currentPath = key;
 

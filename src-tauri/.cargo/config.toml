@@ -1,0 +1,7 @@
+[env]
+# MuPDF's Visual Studio projects default to the 2019 toolset; build with the installed
+# Visual Studio 2026 Build Tools instead (ignored on macOS).
+MUPDF_MSVC_PLATFORM_TOOLSET = "v145"
+# On Windows bindgen's libclang doesn't find clang's own C headers (it picks up MSVC's
+# stddef.h, which lacks max_align_t); point it at LLVM's. Windows target only.
+BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_msvc = "-isystem \"C:/Program Files/LLVM/lib/clang/23/include\""

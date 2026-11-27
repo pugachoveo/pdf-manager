@@ -1,6 +1,11 @@
 # PDF Manager
 
-Быстрый просмотрщик PDF для Windows и macOS. Tauri 2 (Rust) + PDF.js.
+Быстрый просмотрщик PDF для Windows и macOS.
+
+Как устроено: окно на Tauri 2 (Rust + системный WebView). Страницы рисует
+**MuPDF** нативно в Rust, на всех ядрах процессора. PDF.js отвечает за остальное:
+раскладку страниц, выделение текста, поиск, ссылки и формы. Если MuPDF не может
+открыть файл, страницы рисует PDF.js.
 
 ## Что умеет
 - Открытие двойным кликом (ассоциация с .pdf), через Ctrl+O или перетаскиванием
@@ -16,8 +21,18 @@ npm install
 npm run tauri dev     # приложение с горячей перезагрузкой
 npm run tauri build   # установщик: src-tauri/target/release/bundle/
 ```
-Нужны Node.js и Rust; на Windows ещё Visual Studio Build Tools (C++).
-На Mac собирать на Mac: `npm run tauri build` даст `.app` и `.dmg`.
+Нужны Node.js, Rust и LLVM/clang (MuPDF собирается из исходников, bindgen генерирует привязки).
+- **Windows:** Visual Studio Build Tools 2026 (C++) и LLVM 23 (`winget install LLVM.LLVM`).
+  Пути и версия компилятора прописаны в `src-tauri/.cargo/config.toml`. Если поставишь
+  другую версию LLVM, поправь там путь `lib/clang/23/include`.
+- **macOS:** `xcode-select --install`, после этого `npm run tauri build` даст `.app` и `.dmg`.
+
+Замеры скорости по этапам: запусти программу с переменной окружения
+`PDF_MANAGER_TRACE=путь\к	race.log`, тайминги будут дописываться в этот файл.
+
+## Лицензия
+MuPDF распространяется под AGPL-3.0, поэтому вся программа тоже AGPL-3.0.
+Для личного использования ограничений нет.
 
 Тестовые PDF можно положить в `test-pdfs/` (не попадает в git) и открыть в браузере:
 `npm run dev`, затем `http://localhost:1420/?open=/test-pdfs/file.pdf`.

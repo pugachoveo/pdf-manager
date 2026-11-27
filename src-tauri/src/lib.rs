@@ -1,4 +1,9 @@
+mod render;
+
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -13,6 +18,69 @@ struct LaunchFile {
 }
 
 type LaunchState = Mutex<LaunchFile>;
+
+/// Documents opened in the native (MuPDF) renderer, by id.
+#[derive(Default)]
+struct NativeDocs {
+    docs: Mutex<HashMap<u32, Arc<render::DocHandle>>>,
+    next_id: AtomicU32,
+}
+
+#[derive(serde::Serialize)]
+struct NativeDocInfo {
+    id: u32,
+    pages: i32,
+}
+
+#[tauri::command]
+async fn native_open(
+    path: String,
+    password: Option<String>,
+    state: tauri::State<'_, NativeDocs>,
+) -> Result<NativeDocInfo, String> {
+    let handle = tauri::async_runtime::spawn_blocking(move || render::DocHandle::open(path, password))
+        .await
+        .map_err(|e| e.to_string())??;
+    let id = state.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let pages = handle.page_count;
+    state.docs.lock().unwrap().insert(id, Arc::new(handle));
+    Ok(NativeDocInfo { id, pages })
+}
+
+#[tauri::command]
+fn native_close(id: u32, state: tauri::State<'_, NativeDocs>) {
+    state.docs.lock().unwrap().remove(&id);
+}
+
+/// Renders a page (or a zoomed-in tile of it) and returns raw RGBA pixels.
+#[allow(clippy::too_many_arguments)]
+#[tauri::command]
+async fn native_render(
+    id: u32,
+    page: i32,
+    scale_x: f32,
+    scale_y: f32,
+    rotation: f32,
+    offset_x: f32,
+    offset_y: f32,
+    width: i32,
+    height: i32,
+    state: tauri::State<'_, NativeDocs>,
+) -> Result<tauri::ipc::Response, String> {
+    let handle = state
+        .docs
+        .lock()
+        .unwrap()
+        .get(&id)
+        .cloned()
+        .ok_or("document closed")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        handle.render(page, scale_x, scale_y, rotation, offset_x, offset_y, width, height)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(tauri::ipc::Response::new)
+}
 
 /// Reads the whole file and hands the raw bytes to the page without JSON encoding.
 #[tauri::command]
@@ -80,11 +148,21 @@ pub fn run() {
         .plugin(tauri_plugin_window_state::Builder::default().build())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(NativeDocs::default())
         .manage::<LaunchState>(Mutex::new(LaunchFile {
             pending: file_from_args(),
             frontend_ready: false,
         }))
-        .invoke_handler(tauri::generate_handler![read_pdf, read_range, file_size, take_initial_file, trace])
+        .invoke_handler(tauri::generate_handler![
+            read_pdf,
+            read_range,
+            file_size,
+            take_initial_file,
+            trace,
+            native_open,
+            native_close,
+            native_render
+        ])
         .build(tauri::generate_context!())
         .expect("error while building PDF Manager");
 
