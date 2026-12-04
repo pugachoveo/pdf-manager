@@ -14,7 +14,7 @@ import * as native from "./native";
 import { attachNativeRenderer, type NativeDoc } from "./native-render";
 import "./ribbon";
 import { initTools, takeDroppedFiles } from "./tools";
-import { initSignatures, resetPlacements } from "./signatures";
+import { confirmLeave, initSignatures, resetPlacements, saveSigned } from "./signatures";
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -104,6 +104,8 @@ type Source = { data: Uint8Array } | { range: pdfjsLib.PDFDataRangeTransport; ra
 
 /** `filePath` is set when the PDF is a file on disk: then pages are painted natively. */
 async function openSource(source: Source, name: string, key: string, filePath?: string) {
+  // Unsaved signatures or text on the current document: ask first.
+  if (!(await confirmLeave("open"))) return;
   const seq = ++loadSeq;
   let password: string | null = null;
   loading.hidden = false;
@@ -360,6 +362,9 @@ window.addEventListener("keydown", (e) => {
   if (mod && e.key.toLowerCase() === "o") {
     e.preventDefault();
     openDialog();
+  } else if (mod && e.key.toLowerCase() === "s") {
+    e.preventDefault(); // the webview has no "save page" here
+    if (!($("tool-dialog") as HTMLDialogElement).open) saveSigned();
   } else if (mod && e.key.toLowerCase() === "f") {
     e.preventDefault();
     openFind();
@@ -410,6 +415,8 @@ native.onOpenFileRequest(openPath);
 const currentDoc = () => (currentFile && pdfDoc ? { ...currentFile, pages: pdfDoc.numPages } : null);
 initTools({ current: currentDoc, openPath });
 initSignatures({ viewer, eventBus, current: currentDoc, openPath, toast: showToast });
+// Closing the window with unsaved signatures or text asks to save them first.
+native.onCloseRequested(() => confirmLeave("close"));
 
 // ---------------------------------------------------------------- small UI helpers
 

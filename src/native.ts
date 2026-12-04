@@ -67,6 +67,23 @@ export function setTitle(title: string) {
   else document.title = title;
 }
 
+/**
+ * The window's close button (or Alt+F4 / Cmd+Q on the window): `mayClose` decides;
+ * the window stays open when it resolves false. Desktop app only.
+ */
+export function onCloseRequested(mayClose: () => Promise<boolean>) {
+  if (!isTauri) return;
+  getCurrentWindow().onCloseRequested(async (event) => {
+    let ok = true;
+    try {
+      ok = await mayClose();
+    } catch {
+      ok = true; // never trap the user in the window because of a bug
+    }
+    if (!ok) event.preventDefault();
+  });
+}
+
 export function openUrl(url: string) {
   if (isTauri) tauriOpenUrl(url);
   else window.open(url, "_blank", "noopener");

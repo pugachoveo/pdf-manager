@@ -55,6 +55,9 @@ let placed: Placed[] = [];
 let nextId = 1;
 let selected: Placed | null = null;
 let editing: Placed | null = null;
+/** Something was placed, moved or changed since the last save. */
+let dirty = false;
+const touch = () => (dirty = true);
 /** What the next click on a page puts there: a library item, or text (empty = type it in). */
 let armed: SigItem | null = null;
 let armedText: string | null = null;
@@ -76,6 +79,7 @@ const colorInput = document.getElementById("text-color") as HTMLSelectElement;
 const btnAll = document.getElementById("btn-sig-all-pages") as HTMLButtonElement;
 const btnClear = document.getElementById("btn-sig-clear") as HTMLButtonElement;
 const btnSave = document.getElementById("btn-sig-save") as HTMLButtonElement;
+const btnSaveHome = document.getElementById("btn-save") as HTMLButtonElement;
 
 // ---------------------------------------------------------------- library
 
@@ -323,7 +327,7 @@ function pageView(index: number) {
 
 function updateButtons() {
   btnAll.disabled = !selected;
-  btnClear.disabled = btnSave.disabled = placed.length === 0;
+  btnClear.disabled = btnSave.disabled = btnSaveHome.disabled = placed.length === 0;
 }
 
 function select(p: Placed | null) {
@@ -339,6 +343,7 @@ function select(p: Placed | null) {
 
 function remove(p: Placed) {
   if (editing === p) editing = null;
+  touch();
   p.el?.remove();
   placed = placed.filter((q) => q !== p);
   if (selected === p) selected = null;
@@ -443,6 +448,7 @@ function styleSelected() {
   if (!p?.text) return;
   p.text.size = Number(sizeInput.value) || p.text.size;
   p.text.color = colorInput.value as TextColor;
+  touch();
   refit(p);
   draw(p);
 }
@@ -461,13 +467,15 @@ function makeElement(p: Placed): HTMLDivElement {
     content = D.h("div", { className: "txt" }, p.text.text);
     content.style.fontFamily = FONT;
     content.addEventListener("input", () => {
+      touch();
       p.text!.text = content.innerText.replace(/\r/g, "").replace(/\n+$/, "");
       refit(p);
       draw(p);
     });
     content.addEventListener("keydown", (e) => {
       // Keys belong to the text while typing: Home/End/arrows/Space must not page the document.
-      if (editing === p) e.stopPropagation();
+      // Shortcuts with Ctrl/Cmd (Ctrl+S) still reach the window.
+      if (editing === p && !e.ctrlKey && !e.metaKey) e.stopPropagation();
       if ((e.key === "Enter" && !e.shiftKey) || e.key === "Escape") {
         e.preventDefault();
         stopEdit();
@@ -518,6 +526,7 @@ function makeElement(p: Placed): HTMLDivElement {
     }
 
     const move = (ev: PointerEvent) => {
+      touch();
       if (mode === "move") {
         const nx = Math.min(Math.max(start.cx + ev.clientX - start.x, 0), rect.width);
         const ny = Math.min(Math.max(start.cy + ev.clientY - start.y, 0), rect.height);
@@ -582,6 +591,7 @@ function placeTextAt(pageIndex: number, cx: number, cy: number, rot: number) {
     rot,
   };
   placed.push(p);
+  touch();
   draw(p);
   disarm();
   if (text.text) select(p);
@@ -610,6 +620,7 @@ function placeAt(pageIndex: number, clientX: number, clientY: number) {
     rot: pv.viewport.rotation, // upright as seen on screen
   };
   placed.push(p);
+  touch();
   draw(p);
   select(p);
   arm(null);
@@ -640,6 +651,7 @@ function toAllPages() {
     });
     added++;
   }
+  if (added) touch();
   drawAll();
   updateButtons();
   host.toast(added ? `Добавлено на страниц: ${added}` : src.text ? "На всех страницах уже есть этот текст" : "На всех страницах уже есть эта подпись");
@@ -673,10 +685,25 @@ function placementOf(p: Placed) {
   return { page: p.page, sig_id: p.sigId, matrix };
 }
 
-function saveSigned() {
+/**
+ * Saves the document with everything placed on it into a new file (the original is
+ * never changed). Resolves true once the file is written, false if the user gave up.
+ */
+export function saveSigned(): Promise<boolean> {
   stopEdit();
   const doc = host.current();
-  if (!doc || !placed.length) return;
+  if (!placed.length) {
+    host.toast("Пока нечего сохранять: поставь подпись, печать, текст или дату. Сохранение создаёт новый файл, оригинал не меняется.");
+    return Promise.resolve(false);
+  }
+  if (!doc) {
+    host.toast("Этот документ открыт не из файла, сохранить его с подписями нельзя.", true);
+    return Promise.resolve(false);
+  }
+  if (D.busy()) return Promise.resolve(false);
+  let resolveSaved!: (ok: boolean) => void;
+  const result = new Promise<boolean>((r) => (resolveSaved = r));
+  D.dialog.addEventListener("close", () => resolveSaved(false), { once: true });
   const pages = new Set(placed.map((p) => p.page)).size;
   const texts = placed.filter((p) => p.text).length;
   const stamps = placed.length - texts;
@@ -698,7 +725,7 @@ function saveSigned() {
       const asAnnot = D.checkedValue("sig-mode") === "annot";
       const out = await native.pickSavePath(native.joinPath(native.dirname(doc.path), `${D.stem(doc.path)}_подписано.pdf`));
       if (!out) return;
-      D.execute(
+      const ok = await D.execute(
         "op_place",
         {
           input: doc.path,
@@ -710,8 +737,42 @@ function saveSigned() {
         (r) => [D.h("p", {}, `Вставлено: ${placed.length}.`), ...D.sizeSummary(r)],
         { openable: true },
       );
+      if (ok) {
+        dirty = false;
+        resolveSaved(true);
+      }
     },
   );
+  return result;
+}
+
+/** Placed items that were not saved yet. */
+export function hasUnsaved(): boolean {
+  return dirty && placed.length > 0;
+}
+
+/**
+ * Before the document goes away (window closes, another file opens): asks to save
+ * unsaved placements. Resolves true when it is fine to go on.
+ */
+export async function confirmLeave(reason: "close" | "open"): Promise<boolean> {
+  stopEdit();
+  if (!hasUnsaved()) return true;
+  if (D.busy()) {
+    host.toast("Сначала закрой открытое окно.");
+    return false;
+  }
+  const answer = await D.ask(
+    "Сохранить изменения?",
+    `Поставленные подписи и текст (${placed.length}) ещё не сохранены. Если не сохранить, они пропадут.`,
+    "Сохранить…",
+    reason === "close" ? "Закрыть без сохранения" : "Не сохранять",
+  );
+  if (answer === "cancel") return false;
+  if (answer === "no") return true;
+  const saved = await saveSigned();
+  if (saved && reason === "open") D.close();
+  return saved;
 }
 
 // ---------------------------------------------------------------- wiring
@@ -722,7 +783,8 @@ export function initSignatures(h: Host) {
   document.getElementById("btn-sig-add")!.addEventListener("click", importFlow);
   btnAll.addEventListener("click", toAllPages);
   btnClear.addEventListener("click", clearAll);
-  btnSave.addEventListener("click", saveSigned);
+  btnSave.addEventListener("click", () => saveSigned());
+  btnSaveHome.addEventListener("click", () => saveSigned());
   btnText.addEventListener("click", () => armText(""));
   btnDate.addEventListener("click", () => armText(today()));
   btnDate.title = `Поставить сегодняшнюю дату (${today()}): нажми и щёлкни по странице`;
@@ -763,6 +825,7 @@ export function resetPlacements(): number {
   placed = [];
   selected = null;
   editing = null;
+  dirty = false;
   disarm();
   updateButtons();
   return n;

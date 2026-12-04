@@ -114,14 +114,14 @@ function friendlyError(raw: string): string {
 
 /**
  * Runs a native operation with a progress bar and then shows the result.
- * `describe` turns the result into the summary line(s).
+ * `describe` turns the result into the summary line(s). Resolves true on success.
  */
 async function execute(
   command: string,
   args: Record<string, unknown>,
   describe: (r: native.OpResult) => Node[],
   opts: { openable: boolean },
-) {
+): Promise<boolean> {
   bodyEl.hidden = true;
   errorEl.hidden = true;
   progressEl.hidden = false;
@@ -152,13 +152,13 @@ async function execute(
     const msg = String(err);
     if (msg === "cancelled") {
       closeDialog();
-      return;
+      return false;
     }
     bodyEl.hidden = false;
     runBtn.hidden = false;
     cancelBtn.textContent = "Закрыть";
     showError(friendlyError(msg));
-    return;
+    return false;
   }
   running = null;
   cancelBtn.disabled = false;
@@ -186,6 +186,26 @@ async function execute(
       host.openPath(first);
     };
   }
+  return true;
+}
+
+/** A question with three answers: the main button, the secondary one, or Cancel / Esc. */
+function ask(title: string, text: string, yes: string, no: string): Promise<"yes" | "no" | "cancel"> {
+  return new Promise((resolve) => {
+    let answer: "yes" | "no" | "cancel" = "cancel";
+    showDialog(title, [h("p", {}, text)], yes, () => {
+      answer = "yes";
+      closeDialog();
+    });
+    secondaryBtn.hidden = false;
+    secondaryBtn.textContent = no;
+    onSecondary = () => {
+      answer = "no";
+      closeDialog();
+    };
+    dlg.addEventListener("close", () => resolve(answer), { once: true });
+    runBtn.focus();
+  });
 }
 
 function sizeSummary(r: native.OpResult): Node[] {
@@ -561,6 +581,10 @@ export const toolDialog = {
     onSecondary = fn;
   },
   execute,
+  ask,
+  /** True while an operation runs or a dialog is open. */
+  busy: () => dlg.open,
+  dialog: dlg,
   sizeSummary,
   radio,
   checkedValue,
