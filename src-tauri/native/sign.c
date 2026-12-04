@@ -10,15 +10,179 @@
  *   behind can't shift or distort the stamp.
  * as_annot == 1: a Stamp annotation with our own appearance - it can be moved or
  *   deleted later in Acrobat. Marked printable.
+ *
+ * A placement can also be text (a date, a name): real vector text in a system font,
+ * selectable and searchable. Each text becomes a Form XObject whose unit square
+ * maps onto its box, so it is placed exactly like an image. The texts are first
+ * built in a scratch document so the font can be subset there (only the glyphs we
+ * use), without touching the fonts of the document being signed, and then grafted
+ * across.
  */
 #include "common.h"
 
 typedef struct
 {
 	int page;
-	const char *image_path;
+	const char *image_path; /* PNG from the library, or NULL for text */
+	const char *text;       /* UTF-8, lines separated by '\n'; NULL for images */
+	const char *font_path;
+	float font_size;        /* points */
+	float box_w, box_h;     /* text box in points */
+	float pad;              /* left padding inside the box, points */
+	float r, g, bl;         /* text colour, 0..1 */
 	float a, b, c, d, e, f;
 } pm_placement;
+
+/* One text placement as a Form XObject in `doc`: drawn in a w x h point box (y up),
+ * with /Matrix scaling that box onto the unit square. The BBox is kept generous so
+ * slight width differences between the screen font and this one never clip. */
+static pdf_obj *make_text_form(fz_context *ctx, pdf_document *doc, fz_font *font, const pm_placement *it)
+{
+	pdf_obj *res = NULL, *form = NULL;
+	fz_buffer *buf = NULL;
+	fz_device *dev = NULL;
+	fz_text *text = NULL;
+	char *copy = NULL;
+	float s = it->font_size, w = it->box_w, h = it->box_h;
+	float asc = fz_font_ascender(ctx, font), desc = fz_font_descender(ctx, font);
+	float rgb[3];
+	int lines = 1, i;
+	const char *p;
+
+	rgb[0] = it->r;
+	rgb[1] = it->g;
+	rgb[2] = it->bl;
+	for (p = it->text; *p; p++)
+		if (*p == '\n')
+			lines++;
+
+	fz_var(res);
+	fz_var(buf);
+	fz_var(dev);
+	fz_var(text);
+	fz_var(copy);
+	fz_var(form);
+	fz_try(ctx)
+	{
+		float line_h = h / lines;
+		char *line, *next;
+		res = pdf_new_dict(ctx, doc, 2);
+		buf = fz_new_buffer(ctx, 256);
+		dev = pdf_new_pdf_device(ctx, doc, fz_identity, res, buf);
+		text = fz_new_text(ctx);
+		copy = fz_strdup(ctx, it->text);
+		for (i = 0, line = copy; line; i++, line = next)
+		{
+			/* Same layout as the screen: each line centred in its own line box. */
+			float base = h - (i + 1) * line_h + (line_h - s * (asc - desc)) / 2 - s * desc;
+			next = strchr(line, '\n');
+			if (next)
+				*next++ = 0;
+			if (*line)
+				fz_show_string(ctx, text, font, fz_make_matrix(s, 0, 0, s, it->pad, base), line, 0, 0, FZ_BIDI_LTR, FZ_LANG_UNSET);
+		}
+		fz_fill_text(ctx, dev, text, fz_identity, fz_device_rgb(ctx), rgb, 1, fz_default_color_params);
+		fz_close_device(ctx, dev);
+		form = pdf_new_xobject(ctx, doc, fz_make_rect(-w, -h, 2 * w, 2 * h), fz_scale(1 / w, 1 / h), res, buf);
+	}
+	fz_always(ctx)
+	{
+		fz_free(ctx, copy);
+		fz_drop_text(ctx, text);
+		fz_drop_device(ctx, dev);
+		fz_drop_buffer(ctx, buf);
+		pdf_drop_obj(ctx, res);
+	}
+	fz_catch(ctx)
+	{
+		pdf_drop_obj(ctx, form);
+		fz_rethrow(ctx);
+	}
+	return form;
+}
+
+/* Builds every text placement in a scratch document, subsets the font there and
+ * grafts the forms into `doc`. refs[i] is set for each text item (NULL otherwise). */
+static void make_text_forms(fz_context *ctx, pdf_document *doc, const pm_placement *items, int count, pdf_obj **refs)
+{
+	pdf_document *scratch = NULL;
+	pdf_graft_map *map = NULL;
+	pdf_obj **forms = NULL;
+	pdf_obj *res = NULL, *xobj, *page = NULL;
+	fz_buffer *contents = NULL;
+	fz_font *font = NULL;
+	const char *font_path = NULL;
+	int i, any = 0;
+
+	for (i = 0; i < count; i++)
+		if (items[i].text)
+		{
+			any = 1;
+			font_path = items[i].font_path;
+		}
+	if (!any)
+		return;
+
+	fz_var(scratch);
+	fz_var(map);
+	fz_var(forms);
+	fz_var(res);
+	fz_var(page);
+	fz_var(contents);
+	fz_var(font);
+	fz_try(ctx)
+	{
+		if (!font_path || !*font_path)
+			fz_throw(ctx, FZ_ERROR_ARGUMENT, "no font for text");
+		font = fz_new_font_from_file(ctx, NULL, font_path, 0, 0);
+		scratch = pdf_create_document(ctx);
+		forms = fz_calloc(ctx, count, sizeof *forms);
+		res = pdf_new_dict(ctx, scratch, 1);
+		xobj = pdf_dict_put_dict(ctx, res, PDF_NAME(XObject), count);
+		contents = fz_new_buffer(ctx, 64);
+		for (i = 0; i < count; i++)
+		{
+			char name[32];
+			if (!items[i].text)
+				continue;
+			forms[i] = make_text_form(ctx, scratch, font, &items[i]);
+			snprintf(name, sizeof name, "T%d", i);
+			pdf_dict_puts(ctx, xobj, name, forms[i]);
+			fz_append_printf(ctx, contents, "/%s Do\n", name);
+		}
+		/* A page that uses every form, so the subsetter sees all glyphs. */
+		page = pdf_add_page(ctx, scratch, fz_make_rect(0, 0, 100, 100), 0, res, contents);
+		pdf_insert_page(ctx, scratch, -1, page);
+		fz_try(ctx)
+			pdf_subset_fonts(ctx, scratch, 0, NULL);
+		fz_catch(ctx)
+		{
+			/* A full (bigger) font still works. */
+			fz_rethrow_if(ctx, FZ_ERROR_SYSTEM);
+			fz_report_error(ctx);
+		}
+
+		map = pdf_new_graft_map(ctx, doc);
+		for (i = 0; i < count; i++)
+			if (forms[i])
+				refs[i] = pdf_graft_mapped_object(ctx, map, forms[i]);
+	}
+	fz_always(ctx)
+	{
+		if (forms)
+			for (i = 0; i < count; i++)
+				pdf_drop_obj(ctx, forms[i]);
+		fz_free(ctx, forms);
+		pdf_drop_graft_map(ctx, map);
+		pdf_drop_obj(ctx, page);
+		pdf_drop_obj(ctx, res);
+		fz_drop_buffer(ctx, contents);
+		pdf_drop_document(ctx, scratch);
+		fz_drop_font(ctx, font);
+	}
+	fz_catch(ctx)
+		fz_rethrow(ctx);
+}
 
 typedef struct
 {
@@ -124,6 +288,7 @@ int pm_place(const char *input, const char *output, const char *password,
 	fz_buffer *buf = NULL;
 	pdf_obj *res = NULL;
 	image_slot *slots = NULL;
+	pdf_obj **text_refs = NULL;
 	int nslots = 0;
 	int result = PM_OK;
 	int i, p, pages;
@@ -136,6 +301,7 @@ int pm_place(const char *input, const char *output, const char *password,
 	fz_var(buf);
 	fz_var(res);
 	fz_var(slots);
+	fz_var(text_refs);
 	fz_var(nslots);
 	fz_var(result);
 
@@ -146,6 +312,8 @@ int pm_place(const char *input, const char *output, const char *password,
 			fz_throw(ctx, FZ_ERROR_ARGUMENT, "password required");
 		pages = pdf_count_pages(ctx, doc);
 		slots = fz_calloc(ctx, count > 0 ? count : 1, sizeof *slots);
+		text_refs = fz_calloc(ctx, count > 0 ? count : 1, sizeof *text_refs);
+		make_text_forms(ctx, doc, items, count, text_refs);
 
 		for (p = 0; p < pages && result == PM_OK; p++)
 		{
@@ -166,11 +334,11 @@ int pm_place(const char *input, const char *output, const char *password,
 			{
 				const pm_placement *it = &items[i];
 				fz_matrix m;
-				image_slot *slot;
+				pdf_obj *ref;
 				if (it->page != p)
 					continue;
 				m = fz_make_matrix(it->a, it->b, it->c, it->d, it->e, it->f);
-				slot = find_image(ctx, doc, slots, &nslots, it->image_path);
+				ref = it->text ? text_refs[i] : find_image(ctx, doc, slots, &nslots, it->image_path)->ref;
 
 				if (as_annot)
 				{
@@ -179,7 +347,7 @@ int pm_place(const char *input, const char *output, const char *password,
 					fz_try(ctx)
 					{
 						res = pdf_new_dict(ctx, doc, 1);
-						pdf_dict_puts(ctx, pdf_dict_put_dict(ctx, res, PDF_NAME(XObject), 1), "Im", slot->ref);
+						pdf_dict_puts(ctx, pdf_dict_put_dict(ctx, res, PDF_NAME(XObject), 1), "Im", ref);
 						buf = fz_new_buffer(ctx, 128);
 						fz_append_printf(ctx, buf, "q %g %g %g %g %g %g cm /Im Do Q\n", m.a, m.b, m.c, m.d, m.e, m.f);
 						pdf_set_annot_rect(ctx, annot, bbox);
@@ -205,7 +373,7 @@ int pm_place(const char *input, const char *output, const char *password,
 					do
 						snprintf(name, sizeof name, "PMSig%d", serial++);
 					while (pdf_dict_gets(ctx, xobj, name));
-					pdf_dict_puts(ctx, xobj, name, slot->ref);
+					pdf_dict_puts(ctx, xobj, name, ref);
 					buf = fz_new_buffer(ctx, 128);
 					fz_append_printf(ctx, buf, "q %g %g %g %g %g %g cm /%s Do Q\n", m.a, m.b, m.c, m.d, m.e, m.f, name);
 					append_content(ctx, doc, page->obj, buf, !wrapped);
@@ -232,6 +400,10 @@ int pm_place(const char *input, const char *output, const char *password,
 			fz_drop_image(ctx, slots[i].image);
 		}
 		fz_free(ctx, slots);
+		if (text_refs)
+			for (i = 0; i < count; i++)
+				pdf_drop_obj(ctx, text_refs[i]);
+		fz_free(ctx, text_refs);
 		fz_drop_buffer(ctx, buf);
 		pdf_drop_obj(ctx, res);
 		fz_drop_page(ctx, (fz_page *)page);

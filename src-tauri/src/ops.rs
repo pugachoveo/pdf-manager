@@ -75,10 +75,20 @@ extern "C" {
     ) -> c_int;
 }
 
+/// Must match `pm_placement` in native/sign.c field for field.
 #[repr(C)]
 struct CPlacement {
     page: c_int,
     image_path: *const c_char,
+    text: *const c_char,
+    font_path: *const c_char,
+    font_size: f32,
+    box_w: f32,
+    box_h: f32,
+    pad: f32,
+    r: f32,
+    g: f32,
+    bl: f32,
     a: f32,
     b: f32,
     c: f32,
@@ -87,11 +97,49 @@ struct CPlacement {
     f: f32,
 }
 
-/// A stamp to put on a page (see signatures.rs).
+/// Text put on a page: lines separated by '\n', laid out in a `w` x `h` point box.
+#[derive(Clone, serde::Deserialize)]
+pub struct TextSpec {
+    pub text: String,
+    pub size: f32,
+    pub w: f32,
+    pub h: f32,
+    pub pad: f32,
+    pub color: [f32; 3],
+}
+
+/// What goes into one spot: a library image or text.
+pub enum PlaceContent {
+    Image(String),
+    Text(TextSpec),
+}
+
+/// A stamp or text to put on a page (see signatures.rs).
 pub struct PlaceItem {
     pub page: i32,
-    pub image_path: String,
+    pub content: PlaceContent,
     pub matrix: [f32; 6],
+}
+
+/// Arial from the system, the same font the window uses to show placed text.
+fn text_font_path() -> Result<String, String> {
+    let mut candidates: Vec<std::path::PathBuf> = Vec::new();
+    if let Some(win) = std::env::var_os("WINDIR") {
+        candidates.push(std::path::Path::new(&win).join("Fonts").join("arial.ttf"));
+    }
+    for p in [
+        "/System/Library/Fonts/Supplemental/Arial.ttf",
+        "/Library/Fonts/Arial.ttf",
+        "/usr/share/fonts/truetype/msttcorefonts/Arial.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    ] {
+        candidates.push(p.into());
+    }
+    candidates
+        .into_iter()
+        .find(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned())
+        .ok_or_else(|| "не найден шрифт Arial для текста".to_string())
 }
 
 const PM_OK: c_int = 0;
@@ -407,7 +455,7 @@ pub async fn page_sizes(path: String) -> Result<Vec<(f32, f32)>, String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Puts library images onto pages and saves to `output` (called from signatures.rs).
+/// Puts library images and text onto pages and saves to `output` (called from signatures.rs).
 #[allow(clippy::too_many_arguments)]
 pub async fn place(
     app: AppHandle,
@@ -421,24 +469,49 @@ pub async fn place(
 ) -> Result<OpResult, String> {
     let input_c = cstr(&input)?;
     let pw = opt_cstr(&password)?;
-    let paths: Vec<CString> = items.iter().map(|i| cstr(&i.image_path)).collect::<Result<_, _>>()?;
-    let pages: Vec<(i32, [f32; 6])> = items.iter().map(|i| (i.page, i.matrix)).collect();
+    let has_text = items.iter().any(|i| matches!(i.content, PlaceContent::Text(_)));
+    let font = if has_text { Some(cstr(&text_font_path()?)?) } else { None };
+    // (image path, text, spec) per item, owned here so the pointers stay valid.
+    let mut owned: Vec<(i32, [f32; 6], Option<CString>, Option<(CString, TextSpec)>)> = Vec::with_capacity(items.len());
+    for i in items {
+        match i.content {
+            PlaceContent::Image(path) => owned.push((i.page, i.matrix, Some(cstr(&path)?), None)),
+            PlaceContent::Text(spec) => {
+                if spec.w <= 0.0 || spec.h <= 0.0 || spec.size <= 0.0 {
+                    return Err("пустой текст".into());
+                }
+                owned.push((i.page, i.matrix, None, Some((cstr(&spec.text)?, spec))))
+            }
+        }
+    }
     run_job(app, jobs, job, vec![input], vec![output], move |tmp, opaque, err| {
-        let c_items: Vec<CPlacement> = pages
+        let null = std::ptr::null();
+        let c_items: Vec<CPlacement> = owned
             .iter()
-            .zip(&paths)
-            .map(|((page, m), path)| CPlacement {
-                page: *page,
-                image_path: path.as_ptr(),
-                a: m[0],
-                b: m[1],
-                c: m[2],
-                d: m[3],
-                e: m[4],
-                f: m[5],
+            .map(|(page, m, image, text)| {
+                let spec = text.as_ref().map(|(_, s)| s);
+                CPlacement {
+                    page: *page,
+                    image_path: image.as_ref().map_or(null, |p| p.as_ptr()),
+                    text: text.as_ref().map_or(null, |(t, _)| t.as_ptr()),
+                    font_path: font.as_ref().map_or(null, |f| f.as_ptr()),
+                    font_size: spec.map_or(0.0, |s| s.size),
+                    box_w: spec.map_or(0.0, |s| s.w),
+                    box_h: spec.map_or(0.0, |s| s.h),
+                    pad: spec.map_or(0.0, |s| s.pad),
+                    r: spec.map_or(0.0, |s| s.color[0]),
+                    g: spec.map_or(0.0, |s| s.color[1]),
+                    bl: spec.map_or(0.0, |s| s.color[2]),
+                    a: m[0],
+                    b: m[1],
+                    c: m[2],
+                    d: m[3],
+                    e: m[4],
+                    f: m[5],
+                }
             })
             .collect();
-        // SAFETY: all pointers (paths, items, temp output) outlive the call.
+        // SAFETY: all pointers (paths, texts, font, items, temp output) outlive the call.
         unsafe {
             pm_place(
                 input_c.as_ptr(),

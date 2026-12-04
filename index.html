@@ -145,6 +145,36 @@
             <div class="rbuttons" id="sig-gallery"></div>
             <div class="rlabel">Нажми и щёлкни по странице</div>
           </div>
+          <div class="rgroup">
+            <div class="rbuttons">
+              <button id="btn-text-add" class="big" title="Добавить текст: нажми, щёлкни по странице и печатай. Двойной щелчок по тексту — изменить">
+                <svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg>
+                <span>Текст</span>
+              </button>
+              <button id="btn-text-date" class="big" title="Поставить сегодняшнюю дату: нажми и щёлкни по странице">
+                <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M8 14h3M8 17h6"/></svg>
+                <span>Дата</span>
+              </button>
+              <div class="text-style">
+                <label title="Размер шрифта, пт">
+                  <span>Размер</span>
+                  <select id="text-size">
+                    <option>8</option><option>9</option><option>10</option><option>11</option>
+                    <option selected>12</option><option>14</option><option>16</option><option>18</option>
+                    <option>20</option><option>24</option><option>28</option><option>36</option>
+                  </select>
+                </label>
+                <label title="Цвет текста">
+                  <span>Цвет</span>
+                  <select id="text-color">
+                    <option value="black" selected>Чёрный</option>
+                    <option value="blue">Синий</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+            <div class="rlabel">Текст</div>
+          </div>
           <div class="rgroup needs-doc">
             <div class="rbuttons">
               <button id="btn-sig-all-pages" class="big" title="Поставить выбранную подпись на все страницы в то же место" disabled>

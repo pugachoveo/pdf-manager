@@ -387,11 +387,15 @@ pub async fn sig_delete(app: AppHandle, lib: State<'_, Library>, id: String) -> 
     Ok(())
 }
 
-/// One stamp on one page: `matrix` maps the image's unit square into PDF user space.
+/// One stamp or text on one page: `matrix` maps its unit square into PDF user space.
+/// Exactly one of `sig_id` (a library image) and `text` is set.
 #[derive(Deserialize)]
 pub struct Placement {
     page: i32,
-    sig_id: String,
+    #[serde(default)]
+    sig_id: Option<String>,
+    #[serde(default)]
+    text: Option<ops::TextSpec>,
     matrix: [f32; 6],
 }
 
@@ -414,15 +418,15 @@ pub async fn op_place(
     let items = read_index(&dir);
     let mut resolved = Vec::with_capacity(placements.len());
     for p in placements {
-        let item = items
-            .iter()
-            .find(|i| i.id == p.sig_id)
-            .ok_or("подпись удалена из библиотеки")?;
-        resolved.push(ops::PlaceItem {
-            page: p.page,
-            image_path: dir.join(&item.file).to_string_lossy().into_owned(),
-            matrix: p.matrix,
-        });
+        let content = match (p.sig_id, p.text) {
+            (_, Some(text)) => ops::PlaceContent::Text(text),
+            (Some(id), None) => {
+                let item = items.iter().find(|i| i.id == id).ok_or("подпись удалена из библиотеки")?;
+                ops::PlaceContent::Image(dir.join(&item.file).to_string_lossy().into_owned())
+            }
+            (None, None) => return Err("пустая вставка".into()),
+        };
+        resolved.push(ops::PlaceItem { page: p.page, content, matrix: p.matrix });
     }
     ops::place(app, &jobs, job, input, output, password, resolved, as_annot).await
 }
